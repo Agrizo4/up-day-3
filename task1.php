@@ -1,150 +1,150 @@
 <?php
+// Трейт: "у объекта есть дата создания". Подключим и к Post, и к Comment.
+trait Timestampable {
+    public $createdAt;
 
+    public function initTimestamp() {
+        $this->createdAt = date("d.m.Y H:i");
+    }
+}
+
+// Контракт: всё, что выводится на странице, обязано иметь render()
 interface Renderable {
-    public function render($i);   // вернуть HTML-код карточки
-}
-abstract class MediaItem {
-    public $title;
-    public $year;
-
-    public $isBorrowed = false;
-
-    public function __construct($title, $year) {
-        $this->title = $title;
-        $this->year  = (int)$year;
-    }
-
-    // каждый потомок обязан назвать свой тип ("Книга", "Журнал"...)
-    abstract public function getType();
-
-    // общая логика поиска: ищем подстроку в названии (без учёта регистра)
-    public function matches($query) {
-        return $query === ""
-            || mb_stripos($this->title, $query) !== false;
-    }
-
-    public function toggleBorrow()
-    {
-        $this->isBorrowed = !$this->isBorrowed;
-    }
-
-    // возраст издания — общий метод для всех потомков
-    public function getAge() {
-        return (int)date("Y") - $this->year;
-    }
-
-    protected function renderBorrowBlock($i) {
-        $badge = $this->isBorrowed ? " <span class='badge'>(на руках)</span>" : "";
-        $linkText = $this->isBorrowed ? "Вернуть" : "Выдать";
-
-        return "$badge <a class='borrow-link' href='?borrow=$i'>$linkText</a>";
-    }
+    public function render();
 }
 
-class Book extends MediaItem implements Renderable {
+class User {
+    public $name;
+
+    public function __construct($name) {
+        $this->name = trim($name) !== "" ? trim($name) : "Гость";
+    }
+
+    public function getRole() { return "Автор"; }
+    public function canDelete() { return false; }
+}
+
+class Admin extends User {
+    public function getRole() { return "Администратор"; }
+    public function canDelete() { return true; }
+}
+
+    class Comment implements Renderable {
+    use Timestampable;
+
     public $author;
+    public $text;
 
-    public function __construct($title, $year, $author) {
-        parent::__construct($title, $year);
+    public function __construct($author, $text) {
         $this->author = $author;
+        $this->text   = $text;
+        $this->initTimestamp();
     }
 
+    public function render() {
+        $a = htmlspecialchars($this->author);
+        $t = nl2br(htmlspecialchars($this->text));
+        return "<div class='comment'><b>$a</b> "
+            . "<small>({$this->createdAt})</small><br>$t</div>";
+    }
+}
 
+class Post implements Renderable {
+    use Timestampable;
 
-    public function getType() { return "Книга"; }
+    public $id;
+    public $author;
+    public $title;
+    public $text;
+    private $comments = [];// массив объектов Comment
 
-    public function matches($query) {
-        // книга ищется ещё и по автору
-        return parent::matches($query)
-            || mb_stripos($this->author, $query) !== false;
+    public $likes = 0;
+
+    public function __construct($id, $author, $title, $text, $likes = 0) {
+        $this->id     = $id;
+        $this->author = $author;
+        $this->title  = $title;
+        $this->text   = $text;
+        $this->likes   = $likes;
+        $this->initTimestamp();
     }
 
-    public function render($i = 0) {
+    public function addComment(Comment $c) {
+        $this->comments[] = $c;
+    }
+
+    public function like()
+    {
+        $this->likes++;
+    }
+
+    public function getComments() {
+        return $this->comments;
+    }
+
+    public function commentsCount() {
+        return count($this->comments);
+    }
+
+    public function render() {
         $t = htmlspecialchars($this->title);
         $a = htmlspecialchars($this->author);
-        $cls = $this->isBorrowed ? "card-item borrowed" : "card-item";
+        $x = nl2br(htmlspecialchars($this->text));
+        $l = (int)$this->likes;
 
-        return "<div class='$cls'><b>📕 $t</b>" . $this->renderBorrowBlock($i) . "<br>"
-                . "{$this->getType()} • $a • {$this->year} г. <br>"
-                . "<small>Возраст издания: {$this->getAge()} лет</small></div>";
-    }
+        $html  = "<div class='post'><h2>$t</h2>";
+        $html .= "<small>$a • {$this->createdAt} • "
+            . "комментариев: {$this->commentsCount()}</small>";
+        $html .= "<p>$x</p>";
+        $html .= "<a href='?like={$this->id}'>❤ $l</a></div>";
 
-}
-
-class Magazine extends MediaItem implements Renderable {
-    public $number;
-
-    public function __construct($title, $year, $number) {
-        parent::__construct($title, $year);
-        $this->number = (int)$number;
-    }
-
-    public function getType() { return "Журнал"; }
-
-    public function render($i = 0) {
-        $t = htmlspecialchars($this->title);
-        $cls = $this->isBorrowed ? "card-item borrowed" : "card-item";
-
-        return "<div class='$cls'><b>📰 $t</b>" . $this->renderBorrowBlock($i) . "<br>"
-                . "{$this->getType()} • №{$this->number} • {$this->year} г.</div>";
+        return $html;
     }
 }
 
-class Dvd extends MediaItem implements Renderable {
-    public $duration;
+class Blog {
+    private $posts = [];
+    private $file = "blog.json";
 
-    public function __construct($title, $year, $duration) {
-        parent::__construct($title, $year);
-        $this->duration = (int)$duration;
+    public function addPost(Post $p) {
+        // новые посты — в начало списка
+        array_unshift($this->posts, $p);
     }
 
-    public function getType() {
-        return "DVD";
-    }
+    public function all() { return $this->posts; }
 
-    public function render($i = 0) {
-        $t = htmlspecialchars($this->title);
-        $cls = $this->isBorrowed ? "card-item borrowed" : "card-item";
-
-        return "<div class='$cls'><b>🎬 $t</b>" . $this->renderBorrowBlock($i) . "<br>"
-                . "{$this->getType()} • {$this->year} г. • {$this->duration} мин.<br>"
-                . "<small>Возраст издания: {$this->getAge()} лет</small></div>";
-    }
-}
-
-class Library {
-    private $items = [];
-    private $file = "library.json";
-
-    public function add(MediaItem $item) {
-        $this->items[] = $item;
-    }
-
-    public function toggleBorrow($index) {
-        if (isset($this->items[$index])) {
-            $this->items[$index]->toggleBorrow();
+    public function nextId() {
+        $max = 0;
+        foreach ($this->posts as $p) {
+            if ($p->id > $max) $max = $p->id;
         }
+        return $max + 1;
     }
 
-    // поиск: возвращает только подходящие издания
-    public function search($query) {
-        $result = [];
-        foreach ($this->items as $i => $item) {
-            if ($item->matches(trim($query))) {
-                $result[$i] = $item;
-            }
+    public function findPost($id) {
+        foreach ($this->posts as $p) {
+            if ($p->id === $id) return $p;
         }
-        return $result;
+        return null;
     }
 
-    public function count() {
-        return count($this->items);
+    public function removePost($id) {
+        $this->posts = array_values(array_filter(
+            $this->posts, fn($p) => $p->id !== $id
+        ));
     }
 
     public function save() {
         $data = [];
-        foreach ($this->items as $item) {
-            $data[] = $this->itemToArray($item);
+        foreach ($this->posts as $p) {
+            $comments = [];
+            foreach ($p->getComments() as $c) {
+                $comments[] = ["author" => $c->author, "text" => $c->text,
+                    "createdAt" => $c->createdAt];
+            }
+            $data[] = ["id" => $p->id, "author" => $p->author,
+                "title" => $p->title, "text" => $p->text,
+                "createdAt" => $p->createdAt, "comments" => $comments, 'likes' => $p->likes];
         }
         file_put_contents($this->file,
             json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
@@ -154,113 +154,117 @@ class Library {
         if (!file_exists($this->file)) return;
         $data = json_decode(file_get_contents($this->file), true);
         foreach ($data ?? [] as $a) {
-            $item = null;
-            // по полю "type" понимаем, объект какого класса создать
-            if ($a["type"] === "book") {
-                $item = new Book($a["title"], $a["year"], $a["author"]);
-            } elseif ($a["type"] === "magazine") {
-                $item = new Magazine($a["title"], $a["year"], $a["number"]);
-            } elseif ($a["type"] === "dvd") {
-                $item = new Dvd($a["title"], $a["year"], $a["duration"]);
+            $p = new Post($a["id"], $a["author"], $a["title"], $a["text"], $a["likes"] ?? 0);
+            $p->createdAt = $a["createdAt"];   // восстанавливаем дату
+            foreach ($a["comments"] ?? [] as $ca) {
+                $c = new Comment($ca["author"], $ca["text"]);
+                $c->createdAt = $ca["createdAt"];
+                $p->addComment($c);
             }
-
-            if ($item !== null) {
-                $item->isBorrowed = (bool)($a["isBorrowed"] ?? false);
-                $this->items[] = $item;
-            }
+                $this->posts[] = $p;
         }
-    }
-
-    private function itemToArray(MediaItem $item) {
-        if ($item instanceof Book) {
-            return ["type" => "book", "title" => $item->title,
-                "year" => $item->year, "author" => $item->author, "isBorrowed" => $item->isBorrowed];
-        }
-        if($item instanceof Dvd) {
-            return ["type"=> "dvd", "title"=> $item->title, "year"=> $item->year, "duration" => $item->duration, "isBorrowed" => $item->isBorrowed
-            ];
-        }
-        return ["type" => "magazine", "title" => $item->title,
-            "year" => $item->year, "number" => $item->number, "isBorrowed" => $item->isBorrowed];
     }
 }
 
-$lib = new Library();
-$lib->load();
+$blog = new Blog();
+$blog->load();
 
-if (isset($_GET["borrow"])) {
-    $lib->toggleBorrow((int)$_GET["borrow"]);
-    $lib->save();
-    $redirect = "index.php" . (isset($_GET["q"]) ? "?q=" . urlencode($_GET["q"]) : "");
-    header("Location: $redirect");
+
+$isAdmin = ($_GET["role"] ?? "") === "admin";
+$user = $isAdmin
+    ? new Admin($_POST["name"] ?? "Админ")
+    : new User($_POST["name"] ?? "");
+$redirectUrl = $isAdmin ? "index.php?role=admin" : "index.php";
+
+if (isset($_GET['like'])) {
+    $post = $blog->findPost((int)$_GET['like']);
+    if ($post) {
+        $post->like();
+        $blog->save();
+    }
+    header("Location: $redirectUrl");
     exit;
 }
 
-// добавление издания
-if (isset($_POST["title"], $_POST["year"], $_POST["kind"])) {
-    $title = trim($_POST["title"]);
-    $year  = (int)$_POST["year"];
-
-    if ($title !== "" && $year > 1400 && $year <= (int)date("Y")) {
-        if ($_POST["kind"] === "book") {
-            $lib->add(new Book($title, $year, trim($_POST["author"] ?? "")));
-        } elseif ($_POST["kind"] === "magazine") {
-            $lib->add(new Magazine($title, $year, (int)($_POST["number"] ?? 0)));
-        } else{
-            $lib->add(new Dvd($title, $year, (int)($_POST["duration"] ?? 0)));
-        }
-        $lib->save();
-        header("Location: index.php");
-        exit;
+// новый пост
+if (isset($_POST["title"], $_POST["text"])) {
+    if (trim($_POST["title"]) !== "" && trim($_POST["text"]) !== "") {
+        // Создаём объект User — пустое имя само превратится в «Гость»
+        $author = $isAdmin ? new Admin($_POST["name"] ?? "Админ") : new User($_POST["name"] ?? "");
+        $blog->addPost(new Post(
+            $blog->nextId(),
+            $author->name,
+            trim($_POST["title"]),
+            trim($_POST["text"])
+        ));
+        $blog->save();
     }
+    header("Location: $redirectUrl");
+    exit;
 }
 
-// поисковый запрос (может быть пустым — тогда показываем всё)
-$query   = $_GET["q"] ?? "";
-$found   = $lib->search($query);
+// новый комментарий к посту
+if (isset($_POST["comment_text"], $_POST["post_id"])) {
+    $post = $blog->findPost((int)$_POST["post_id"]);
+    if ($post && trim($_POST["comment_text"]) !== "") {
+        // Используем User для получения имени (или «Гость», если поле пустое)
+        $commentator = $isAdmin ? new Admin($_POST["name"] ?? "Админ") : new User($_POST["name"] ?? "");
+        $post->addComment(new Comment($commentator->name, trim($_POST["comment_text"])));
+        $blog->save();
+    }
+    header("Location: $redirectUrl");
+    exit;
+}
+
+// удаление поста — ТОЛЬКО администратор
+if (isset($_GET["delete"]) && $user->canDelete()) {
+    $blog->removePost((int)$_GET["delete"]);
+    $blog->save();
+    header("Location: index.php?role=admin"); exit;
+}
 
 ?>
 
 <!DOCTYPE html>
-<html lang="ru">
-<head>
-    <meta charset="UTF-8"><title>Библиотека</title>
+<html lang="ru"><head>
+    <meta charset="UTF-8"><title>Мини-блог</title>
     <style>
         body { font-family: sans-serif; max-width: 700px; margin: 30px auto; }
-        .card-item.borrowed { background: #e5e7eb; color: #4b5563; }
-        .card-item { border: 1px solid #ccc; border-radius: 8px;
-            padding: 10px 14px; margin: 8px 0; }
-        form { margin: 14px 0; padding: 12px; background: #eef2fb; border-radius: 8px; }
+        .post { border: 1px solid #ddd; border-radius: 10px; padding: 12px 18px; margin: 14px 0; }
+        .comment { background: #f6f0e7; border-radius: 8px; padding: 8px 12px; margin: 6px 0; }
+        form { background: #fbeee0; padding: 12px; border-radius: 8px; margin: 10px 0; }
+        textarea, input[type=text] { width: 95%; margin: 4px 0; }
     </style>
-</head>
-<body>
-<h1>Электронная библиотека</h1>
-
-<form method="get">
-    <input type="text" name="q" placeholder="Поиск по названию или автору..."
-           value="<?= htmlspecialchars($query) ?>">
-    <button>Найти</button>
-</form>
+</head><body>
+<h1>Мини-блог</h1>
+<p>Вы вошли как: <b><?= $user->name ?></b> (<?= $user->getRole() ?>)
+    | <a href="?role=admin">войти как админ</a>
+    | <a href="./">войти как автор</a></p>
 
 <form method="post">
-    <b>Добавить издание:</b><br>
-    <select name="kind">
-        <option value="book">Книга</option>
-        <option value="magazine">Журнал</option>
-        <option value="dvd">DVD</option>
-    </select>
-    <input type="text" name="title" placeholder="Название" required>
-    <input type="number" name="year" placeholder="Год" required>
-    <input type="text" name="author" placeholder="Автор (для книги)">
-    <input type="number" name="number" placeholder="Номер (для журнала)">
-    <input type="number" name="duration" placeholder="Длительность (для DVD)">
-    <button>Добавить</button>
+    <b>Новый пост</b><br>
+    <input type="text" name="name" placeholder="Ваше имя"><br>
+    <input type="text" name="title" placeholder="Заголовок" required><br>
+    <textarea name="text" rows="3" placeholder="Текст поста" required></textarea><br>
+    <button>Опубликовать</button>
 </form>
 
-<p>Найдено изданий: <b><?= count($found) ?></b>
-    (всего в библиотеке: <?= $lib->count() ?>)</p>
+<?php foreach ($blog->all() as $post): ?>
+    <?= $post->render() ?>
 
-<?php foreach ($found as $i => $item): ?>
-    <?= $item->render($i) ?>
+    <?php foreach ($post->getComments() as $c): ?>
+        <?= $c->render() ?>
+    <?php endforeach; ?>
+
+    <form method="post">
+        <input type="hidden" name="post_id" value="<?= $post->id ?>">
+        <input type="text" name="name" placeholder="Ваше имя">
+        <input type="text" name="comment_text" placeholder="Ваш комментарий..." required>
+        <button>Отправить</button>
+    </form>
+
+    <?php if ($user->canDelete()): ?>
+        <a href="?role=admin&delete=<?= $post->id ?>">🗑 Удалить пост</a>
+    <?php endif; ?>
 <?php endforeach; ?>
 </body></html>
